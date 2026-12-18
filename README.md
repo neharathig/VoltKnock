@@ -13,6 +13,24 @@ macOS's built-in low battery warning is easy to miss, especially in full-screen 
 
 Plugging in clears everything and resets the levels. All of this is configurable.
 
+## Screenshots
+
+**20%**: a gentle banner.
+
+![20% banner](docs/screenshots/alert-20.png)
+
+**15%**: a bigger banner that stays until you act.
+
+![15% banner](docs/screenshots/alert-15.png)
+
+**10%**: a dialog over a dimmed screen.
+
+![10% dialog](docs/screenshots/alert-10.png)
+
+**5%**: full-screen red alert until you plug in.
+
+![5% full-screen alert](docs/screenshots/alert-5.png)
+
 ## Install
 
 You need a Mac running macOS 13 or later and the Xcode Command Line Tools (`xcode-select --install`). No Xcode project and no dependencies.
