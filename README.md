@@ -36,7 +36,7 @@ Plugging in clears everything and resets the levels. All of this is configurable
 You need a Mac running macOS 13 or later and the Xcode Command Line Tools (`xcode-select --install`). No Xcode project and no dependencies.
 
 ```sh
-git clone <this repo>
+git clone https://github.com/neharathig/VoltKnock.git
 cd VoltKnock
 make install        # builds and copies VoltKnock.app to ~/Applications
 open ~/Applications/VoltKnock.app
