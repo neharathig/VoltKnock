@@ -7,19 +7,35 @@ struct AlertContent {
     let title: String
     let message: String
     let percent: Int
+    let direction: Direction
     let isPreview: Bool
     let allowEmergencySnooze: Bool
-    var accent: Color { level.style.accent }
+    var accent: Color { level.style.accent(direction) }
 }
 
 extension AlertStyle {
-    var accent: Color {
-        switch self {
-        case .banner: return Color(red: 0.91, green: 0.64, blue: 0.09)
-        case .bannerWithActions: return Color(red: 0.94, green: 0.49, blue: 0.10)
-        case .dialog: return Color(red: 0.90, green: 0.28, blue: 0.18)
-        case .fullscreen: return Color(red: 1.0, green: 0.23, blue: 0.19)
+    /// Warm colors (amber to red) for low battery, cool colors (green, blue, violet) for unplug reminders.
+    func rgb(_ direction: Direction) -> (Double, Double, Double) {
+        switch (direction, self) {
+        case (.draining, .banner): return (0.91, 0.64, 0.09)
+        case (.draining, .bannerWithActions): return (0.94, 0.49, 0.10)
+        case (.draining, .dialog): return (0.90, 0.28, 0.18)
+        case (.draining, .fullscreen): return (1.0, 0.23, 0.19)
+        case (.filling, .banner): return (0.08, 0.64, 0.55)
+        case (.filling, .bannerWithActions): return (0.18, 0.44, 0.86)
+        case (.filling, .dialog): return (0.36, 0.25, 0.82)
+        case (.filling, .fullscreen): return (0.48, 0.30, 1.0)
         }
+    }
+
+    func accent(_ direction: Direction) -> Color {
+        let c = rgb(direction)
+        return Color(red: c.0, green: c.1, blue: c.2)
+    }
+
+    func nsAccent(_ direction: Direction) -> NSColor {
+        let c = rgb(direction)
+        return NSColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
     }
 }
 
@@ -64,7 +80,7 @@ struct BannerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                IconTile(color: content.accent, symbol: "bolt.fill")
+                IconTile(color: content.accent, symbol: content.direction.symbol)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(content.title).font(.system(size: 14, weight: .semibold)).foregroundColor(inkColor)
                     Text(content.message)
@@ -75,7 +91,7 @@ struct BannerView: View {
             }
             if showActions {
                 HStack(spacing: 8) {
-                    PillButton(title: "Snooze 3 min", action: onSnooze)
+                    PillButton(title: "Snooze \(minutesLabel(content.direction.bannerSnoozeSeconds))", action: onSnooze)
                     PillButton(title: "OK", primary: true, action: onClose)
                 }
             }
@@ -103,15 +119,15 @@ struct DialogView: View {
             if showCard {
                 VStack(spacing: 10) {
                     Circle().fill(content.accent).frame(width: 44, height: 44)
-                        .overlay(Image(systemName: "bolt.fill").font(.system(size: 20, weight: .bold)).foregroundColor(.white))
+                        .overlay(Image(systemName: content.direction.symbol).font(.system(size: 20, weight: .bold)).foregroundColor(.white))
                     Text(content.title).font(.system(size: 18, weight: .bold)).foregroundColor(inkColor)
                     Text(content.message)
                         .font(.system(size: 14)).foregroundColor(softInk)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
-                        PillButton(title: "Remind in 1 min", action: onRemind)
-                        PillButton(title: "I'm on it", primary: true, action: onClose)
+                        PillButton(title: "Remind in \(minutesLabel(content.direction.dialogRemindSeconds))", action: onRemind)
+                        PillButton(title: content.direction.confirmLabel, primary: true, action: onClose)
                     }
                     .padding(.top, 6)
                 }
@@ -134,13 +150,13 @@ struct CriticalView: View {
 
     private var hint: String {
         if content.isPreview { return "Click anywhere to close this preview" }
-        return content.allowEmergencySnooze ? "Hold \u{2325} Option and click to hide for 5 minutes" : ""
+        return content.allowEmergencySnooze ? "Hold \u{2325} Option and click to hide for \(content.direction.emergencySnoozeSeconds / 60) minutes" : ""
     }
 
     var body: some View {
         let red = content.accent
         ZStack {
-            Color(red: 0.20, green: 0.0, blue: 0.0).opacity(0.78)
+            (content.direction == .draining ? Color(red: 0.20, green: 0.0, blue: 0.0) : Color(red: 0.07, green: 0.03, blue: 0.20)).opacity(0.78)
             Rectangle().strokeBorder(red, lineWidth: 36).blur(radius: 34).opacity(pulse ? 1.0 : 0.6)
             Rectangle().strokeBorder(red, lineWidth: 5)
             VStack(spacing: 10) {

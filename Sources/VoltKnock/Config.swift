@@ -12,6 +12,22 @@ enum AlertStyle: String, Codable {
     case fullscreen
 }
 
+/// Which way the battery is moving when an alert applies.
+enum Direction: String, Hashable {
+    /// On battery power, charge falling: low battery alerts.
+    case draining
+    /// On the charger, charge rising: "unplug now" alerts.
+    case filling
+
+    var bannerSnoozeSeconds: Int { self == .draining ? 180 : 600 }
+    var dialogRemindSeconds: Int { self == .draining ? 60 : 300 }
+    var emergencySnoozeSeconds: Int { self == .draining ? 300 : 1800 }
+    var confirmLabel: String { self == .draining ? "I'm on it" : "Unplugging" }
+    var symbol: String { self == .draining ? "bolt.fill" : "bolt.slash.fill" }
+}
+
+func minutesLabel(_ seconds: Int) -> String { "\(seconds / 60) min" }
+
 /// One step of the escalation ladder.
 ///
 /// `title`, `message` and `speech` may contain `{percent}` and `{remaining}` placeholders.
@@ -28,6 +44,8 @@ struct AlertLevel: Codable, Equatable {
     var repeatSeconds: Int?
     /// Close the alert by itself after N seconds (banners only).
     var autoDismissSeconds: Int?
+    /// Set to false to keep a level in the file but never fire it. Defaults to true.
+    var enabled: Bool?
 }
 
 /// What the menu bar item looks like.
@@ -46,16 +64,20 @@ struct Config: Codable, Equatable {
     var speechEnabled: Bool
     /// Lets Option-click hide the full-screen alert for a few minutes, so you never lose work.
     var allowEmergencySnooze: Bool
+    /// Low battery alerts, used while running on battery.
     var levels: [AlertLevel]
+    /// "Unplug now" alerts, used while the charger is connected.
+    var unplugLevels: [AlertLevel]
 
     init(menuBarIcon: MenuBarIcon, pollSeconds: Double, soundEnabled: Bool, speechEnabled: Bool,
-         allowEmergencySnooze: Bool, levels: [AlertLevel]) {
+         allowEmergencySnooze: Bool, levels: [AlertLevel], unplugLevels: [AlertLevel]) {
         self.menuBarIcon = menuBarIcon
         self.pollSeconds = pollSeconds
         self.soundEnabled = soundEnabled
         self.speechEnabled = speechEnabled
         self.allowEmergencySnooze = allowEmergencySnooze
         self.levels = levels
+        self.unplugLevels = unplugLevels
     }
 
     /// Settings missing from an older config file fall back to their defaults.
@@ -68,6 +90,7 @@ struct Config: Codable, Equatable {
         speechEnabled = try c.decodeIfPresent(Bool.self, forKey: .speechEnabled) ?? d.speechEnabled
         allowEmergencySnooze = try c.decodeIfPresent(Bool.self, forKey: .allowEmergencySnooze) ?? d.allowEmergencySnooze
         levels = try c.decodeIfPresent([AlertLevel].self, forKey: .levels) ?? d.levels
+        unplugLevels = try c.decodeIfPresent([AlertLevel].self, forKey: .unplugLevels) ?? d.unplugLevels
     }
 
     static let defaults = Config(
@@ -81,22 +104,44 @@ struct Config: Codable, Equatable {
                        title: "Battery at {percent}%",
                        message: "Please charge your Mac.",
                        sound: "Glass", speech: nil,
-                       repeatSeconds: nil, autoDismissSeconds: 8),
+                       repeatSeconds: nil, autoDismissSeconds: 8, enabled: nil),
             AlertLevel(percent: 15, style: .bannerWithActions,
                        title: "Battery at {percent}%",
                        message: "{remaining} Plug in soon.",
                        sound: "Funk", speech: "Battery at {percent} percent. Please charge.",
-                       repeatSeconds: nil, autoDismissSeconds: nil),
+                       repeatSeconds: nil, autoDismissSeconds: nil, enabled: nil),
             AlertLevel(percent: 10, style: .dialog,
                        title: "Plug in your charger",
                        message: "{remaining} Plug in now to avoid losing work.",
                        sound: "Sosumi", speech: "Battery at {percent} percent. Please plug in your charger.",
-                       repeatSeconds: 60, autoDismissSeconds: nil),
+                       repeatSeconds: 60, autoDismissSeconds: nil, enabled: nil),
             AlertLevel(percent: 5, style: .fullscreen,
                        title: "Plug in now",
                        message: "Goes away when the charger is connected.",
                        sound: "Basso", speech: "Battery critical. Plug in now.",
-                       repeatSeconds: 30, autoDismissSeconds: nil),
+                       repeatSeconds: 30, autoDismissSeconds: nil, enabled: nil),
+        ],
+        unplugLevels: [
+            AlertLevel(percent: 80, style: .banner,
+                       title: "Battery at {percent}%",
+                       message: "Good time to unplug.",
+                       sound: "Glass", speech: nil,
+                       repeatSeconds: nil, autoDismissSeconds: 8, enabled: false),
+            AlertLevel(percent: 90, style: .bannerWithActions,
+                       title: "Battery at {percent}%",
+                       message: "Unplug now to keep your battery healthy.",
+                       sound: "Funk", speech: "Battery at {percent} percent. You can unplug the charger now.",
+                       repeatSeconds: nil, autoDismissSeconds: nil, enabled: nil),
+            AlertLevel(percent: 95, style: .dialog,
+                       title: "Unplug your charger",
+                       message: "Almost full. Charging past {percent}% wears the battery.",
+                       sound: "Sosumi", speech: "Battery at {percent} percent. Please unplug the charger.",
+                       repeatSeconds: 300, autoDismissSeconds: nil, enabled: nil),
+            AlertLevel(percent: 100, style: .fullscreen,
+                       title: "Fully charged. Unplug.",
+                       message: "Goes away when the charger is removed.",
+                       sound: "Hero", speech: "Battery full. Please unplug the charger.",
+                       repeatSeconds: 120, autoDismissSeconds: nil, enabled: nil),
         ]
     )
 
@@ -109,6 +154,10 @@ struct Config: Codable, Equatable {
             .filter { (1...100).contains($0.percent) && seen.insert($0.percent).inserted }
             .sorted { $0.percent > $1.percent }
         if c.levels.isEmpty { c.levels = Config.defaults.levels }
+        seen = []
+        c.unplugLevels = c.unplugLevels
+            .filter { (1...100).contains($0.percent) && seen.insert($0.percent).inserted }
+            .sorted { $0.percent < $1.percent }
         return c
     }
 }
@@ -133,20 +182,27 @@ enum ConfigStore {
         do {
             let data = try Data(contentsOf: url)
             let config = try JSONDecoder().decode(Config.self, from: data)
+            // Older files miss newer settings: write them in so they can be found and edited.
+            if let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+               raw["unplugLevels"] == nil || raw["menuBarIcon"] == nil {
+                write(config, to: url)
+            }
             return (config.normalized(), nil)
         } catch {
             return (Config.defaults, "Could not read \(url.lastPathComponent): \(error.localizedDescription). Using defaults.")
         }
     }
 
-    private static func writeDefaults(to url: URL) {
+    private static func writeDefaults(to url: URL) { write(Config.defaults, to: url) }
+
+    private static func write(_ config: Config, to url: URL) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoder.encode(Config.defaults).write(to: url)
+            try encoder.encode(config).write(to: url)
         } catch {
-            FileHandle.standardError.write(Data("VoltKnock: could not write default config: \(error)\n".utf8))
+            FileHandle.standardError.write(Data("VoltKnock: could not write config: \(error)\n".utf8))
         }
     }
 }

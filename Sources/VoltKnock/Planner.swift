@@ -2,9 +2,13 @@ import Foundation
 
 /// Pure decision logic: given the battery, decide whether to show an alert now.
 /// No UI and no clocks in here, so it is easy to test.
+///
+/// One planner handles one `Direction`:
+/// - `.draining`: on battery, alerts fire as the charge falls to each level.
+/// - `.filling`: on the charger, alerts fire as the charge rises to each level.
 struct Planner {
     enum Decision: Equatable {
-        /// Nothing to show; close any alert that is open.
+        /// Nothing to show; close any alert of this direction that is open.
         case clear
         /// Show (or repeat) this level's alert.
         case fire(AlertLevel)
@@ -12,23 +16,34 @@ struct Planner {
         case hold(AlertLevel)
     }
 
+    let direction: Direction
+    /// Enabled levels only, ordered from least to most severe.
     private(set) var levels: [AlertLevel]
     private var nextFire: [Int: Date] = [:]
 
-    init(levels: [AlertLevel]) {
-        self.levels = levels.sorted { $0.percent > $1.percent }
+    init(levels: [AlertLevel], direction: Direction) {
+        self.direction = direction
+        let enabled = levels.filter { $0.enabled ?? true }
+        self.levels = enabled.sorted {
+            direction == .draining ? $0.percent > $1.percent : $0.percent < $1.percent
+        }
+    }
+
+    private func reached(_ levelPercent: Int, by percent: Int) -> Bool {
+        direction == .draining ? percent <= levelPercent : percent >= levelPercent
     }
 
     mutating func evaluate(percent: Int, onAC: Bool, now: Date, muted: Bool) -> Decision {
-        if onAC {
+        let active = direction == .draining ? !onAC : onAC
+        if !active {
             nextFire.removeAll()
             return .clear
         }
-        // The battery went back above a level: arm it again.
-        nextFire = nextFire.filter { percent <= $0.key }
+        // The battery moved back past a level: arm it again.
+        nextFire = nextFire.filter { reached($0.key, by: percent) }
 
-        // The most severe level we are at or below.
-        guard let level = levels.filter({ percent <= $0.percent }).min(by: { $0.percent < $1.percent }) else {
+        // The most severe level that has been reached (levels are ordered, last is most severe).
+        guard let level = levels.last(where: { reached($0.percent, by: percent) }) else {
             return .clear
         }
         if muted { return .hold(level) }
@@ -49,8 +64,8 @@ struct Planner {
         nextFire[percent] = date
     }
 
-    /// The next level that will fire as the battery drains, if any.
-    func nextLevel(below percent: Int) -> AlertLevel? {
-        levels.filter { $0.percent < percent }.max(by: { $0.percent < $1.percent })
+    /// The next level that will fire as the battery moves in this direction, if any.
+    func nextLevel(from percent: Int) -> AlertLevel? {
+        levels.first { !reached($0.percent, by: percent) }
     }
 }

@@ -38,10 +38,10 @@ final class StatusController: NSObject, NSMenuDelegate {
         button.setAccessibilityLabel("Battery \(s.percent) percent")
     }
 
-    /// nil while the battery is healthy or charging, so the bolt stays a plain template icon.
+    /// nil while nothing has fired, so the bolt stays a plain template icon.
     private func alertColor(for s: BatteryState) -> NSColor? {
-        if s.onAC || !app.config.levels.contains(where: { s.percent <= $0.percent }) { return nil }
-        return color(for: s)
+        guard let (level, direction) = app.reachedLevel() else { return nil }
+        return level.style.nsAccent(direction)
     }
 
     private static func bolt(tint: NSColor?) -> NSImage? {
@@ -57,17 +57,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     private func color(for s: BatteryState) -> NSColor {
-        if s.onAC { return NSColor(red: 0.18, green: 0.62, blue: 0.27, alpha: 1) }
-        let crossed = app.config.levels.filter { s.percent <= $0.percent }
-        guard let level = crossed.min(by: { $0.percent < $1.percent }) else {
-            return NSColor(red: 0.18, green: 0.62, blue: 0.27, alpha: 1)
-        }
-        switch level.style {
-        case .banner: return NSColor(red: 0.91, green: 0.64, blue: 0.09, alpha: 1)
-        case .bannerWithActions: return NSColor(red: 0.94, green: 0.49, blue: 0.10, alpha: 1)
-        case .dialog: return NSColor(red: 0.90, green: 0.28, blue: 0.18, alpha: 1)
-        case .fullscreen: return NSColor(red: 0.85, green: 0.08, blue: 0.10, alpha: 1)
-        }
+        alertColor(for: s) ?? NSColor(red: 0.18, green: 0.62, blue: 0.27, alpha: 1)
     }
 
     private static func icon(percent: Int, color: NSColor) -> NSImage {
@@ -98,10 +88,8 @@ final class StatusController: NSObject, NSMenuDelegate {
             if app.isMuted, let until = app.muteUntil {
                 let f = DateFormatter(); f.timeStyle = .short
                 menu.addItem(label("Muted until \(f.string(from: until))"))
-            } else if s.onAC {
-                menu.addItem(label("No alerts while plugged in"))
             } else if let next = app.nextLevel() {
-                menu.addItem(label("Next alert at \(next.percent)%"))
+                menu.addItem(label(s.onAC ? "Next unplug reminder at \(next.percent)%" : "Next alert at \(next.percent)%"))
             }
         } else {
             menu.addItem(label("No battery found"))
@@ -116,12 +104,11 @@ final class StatusController: NSObject, NSMenuDelegate {
 
         let preview = NSMenuItem(title: "Preview alert", action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        for level in app.config.levels {
-            let i = action("\(level.percent)%  \u{2013}  \(level.title.replacingOccurrences(of: "{percent}", with: String(level.percent)))",
-                           #selector(previewLevel(_:)))
-            i.representedObject = level.percent
-            sub.addItem(i)
-        }
+        sub.addItem(label("Low battery"))
+        for level in app.config.levels { sub.addItem(previewItem(level, .draining)) }
+        sub.addItem(.separator())
+        sub.addItem(label("Unplug reminders"))
+        for level in app.config.unplugLevels { sub.addItem(previewItem(level, .filling)) }
         preview.submenu = sub
         menu.addItem(preview)
         menu.addItem(.separator())
@@ -152,10 +139,23 @@ final class StatusController: NSObject, NSMenuDelegate {
     @objc private func reload() { app.reloadConfig() }
     @objc private func quit() { app.quit() }
 
+    private func previewItem(_ level: AlertLevel, _ direction: Direction) -> NSMenuItem {
+        let title = level.title.replacingOccurrences(of: "{percent}", with: String(level.percent))
+        let off = (level.enabled ?? true) ? "" : " (off)"
+        let i = action("\(level.percent)%  \u{2013}  \(title)\(off)", #selector(previewLevel(_:)))
+        i.representedObject = PreviewRequest(level: level, direction: direction)
+        return i
+    }
+
+    private final class PreviewRequest: NSObject {
+        let level: AlertLevel
+        let direction: Direction
+        init(level: AlertLevel, direction: Direction) { self.level = level; self.direction = direction }
+    }
+
     @objc private func previewLevel(_ sender: NSMenuItem) {
-        guard let percent = sender.representedObject as? Int,
-              let level = app.config.levels.first(where: { $0.percent == percent }) else { return }
-        app.preview(level)
+        guard let request = sender.representedObject as? PreviewRequest else { return }
+        app.preview(request.level, direction: request.direction)
     }
 
     @objc private func openConfig() {
