@@ -71,7 +71,7 @@ make install        # builds and copies VoltKnock.app to ~/Applications
 open ~/Applications/VoltKnock.app
 ```
 
-Then use the menu bar icon, **Launch at login**, to start it automatically.
+The first launch registers VoltKnock as a login item, so the icon is back after every restart. You can turn it off with **Launch at login** in the menu.
 
 Because the app is ad-hoc signed (not notarized), if macOS blocks the first launch, right-click the app, choose **Open**, and confirm.
 
@@ -84,7 +84,9 @@ Click the battery icon in the menu bar:
 - See the current level and the next alert point (low battery on battery power, unplug reminder while charging).
 - **Mute alerts for 10 minutes.**
 - **Preview alert** shows any level without draining your battery.
+- **Settings** changes the icon style, sound, spoken warnings and each alert level, and saves them to the config file.
 - **Launch at login**, **Open config file**, **Reload config**.
+- **Stop VoltKnock** pauses alerts but keeps the icon in the menu bar. Click it again and choose **Start VoltKnock** to resume. **Quit completely** removes the icon.
 
 The full-screen alerts deliberately have no button. If you really need to work through one, hold **Option** and click to hide it for 5 minutes (30 for the unplug alert). Turn this off with `allowEmergencySnooze`.
 

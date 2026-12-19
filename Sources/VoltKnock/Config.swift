@@ -195,6 +195,8 @@ enum ConfigStore {
 
     private static func writeDefaults(to url: URL) { write(Config.defaults, to: url) }
 
+    static func save(_ config: Config) { write(config, to: url) }
+
     private static func write(_ config: Config, to url: URL) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]

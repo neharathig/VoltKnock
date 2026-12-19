@@ -20,6 +20,15 @@ final class StatusController: NSObject, NSMenuDelegate {
     func refresh() {
         let s = app.lastState
         guard let button = item.button else { return }
+        if app.stopped {
+            button.image = Self.bolt(tint: nil)
+            button.imagePosition = .imageOnly
+            button.title = ""
+            button.alphaValue = 0.45
+            button.setAccessibilityLabel("VoltKnock stopped")
+            return
+        }
+        button.alphaValue = 1
         guard s.hasBattery else {
             button.image = nil
             button.title = "No battery"
@@ -83,6 +92,14 @@ final class StatusController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         let s = app.lastState
 
+        if app.stopped {
+            menu.addItem(label("VoltKnock is stopped"))
+            menu.addItem(action("Start VoltKnock", #selector(start)))
+            menu.addItem(.separator())
+            menu.addItem(action("Quit completely", #selector(quit)))
+            return
+        }
+
         if s.hasBattery {
             menu.addItem(label("Battery \(s.percent)% \u{00B7} \(s.onAC ? "charging / plugged in" : "on battery")"))
             if app.isMuted, let until = app.muteUntil {
@@ -113,13 +130,70 @@ final class StatusController: NSObject, NSMenuDelegate {
         menu.addItem(preview)
         menu.addItem(.separator())
 
+        menu.addItem(settingsItem())
         let login = action("Launch at login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
         menu.addItem(action("Open config file\u{2026}", #selector(openConfig)))
         menu.addItem(action("Reload config", #selector(reload)))
         menu.addItem(.separator())
-        menu.addItem(action("Quit VoltKnock", #selector(quit), key: "q"))
+        menu.addItem(action("Stop VoltKnock", #selector(stop), key: "q"))
+        menu.addItem(action("Quit completely", #selector(quit)))
+    }
+
+    // MARK: Settings
+
+    private func settingsItem() -> NSMenuItem {
+        let parent = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        let c = app.config
+
+        let icon = NSMenuItem(title: "Menu bar icon", action: nil, keyEquivalent: "")
+        let iconMenu = NSMenu()
+        for (title, value) in [("Bolt", MenuBarIcon.bolt), ("Battery with percent", .battery)] {
+            let i = action(title, #selector(setIcon(_:)))
+            i.representedObject = value.rawValue
+            i.state = c.menuBarIcon == value ? .on : .off
+            iconMenu.addItem(i)
+        }
+        icon.submenu = iconMenu
+        sub.addItem(icon)
+
+        let sound = action("Sound", #selector(toggleSound)); sound.state = c.soundEnabled ? .on : .off
+        let speech = action("Spoken warnings", #selector(toggleSpeech)); speech.state = c.speechEnabled ? .on : .off
+        sub.addItem(sound); sub.addItem(speech)
+        sub.addItem(.separator())
+
+        sub.addItem(label("Low battery levels"))
+        for (idx, l) in c.levels.enumerated() { sub.addItem(levelToggle(l, idx, filling: false)) }
+        sub.addItem(label("Unplug reminders"))
+        for (idx, l) in c.unplugLevels.enumerated() { sub.addItem(levelToggle(l, idx, filling: true)) }
+        parent.submenu = sub
+        return parent
+    }
+
+    private func levelToggle(_ level: AlertLevel, _ index: Int, filling: Bool) -> NSMenuItem {
+        let i = action("\(level.percent)%", #selector(toggleLevel(_:)))
+        i.representedObject = [filling ? 1 : 0, index]
+        i.state = (level.enabled ?? true) ? .on : .off
+        return i
+    }
+
+    @objc private func setIcon(_ s: NSMenuItem) {
+        guard let raw = s.representedObject as? String, let v = MenuBarIcon(rawValue: raw) else { return }
+        app.updateConfig { $0.menuBarIcon = v }
+    }
+    @objc private func toggleSound() { app.updateConfig { $0.soundEnabled.toggle() } }
+    @objc private func toggleSpeech() { app.updateConfig { $0.speechEnabled.toggle() } }
+    @objc private func toggleLevel(_ s: NSMenuItem) {
+        guard let p = s.representedObject as? [Int], p.count == 2 else { return }
+        app.updateConfig { c in
+            if p[0] == 1, c.unplugLevels.indices.contains(p[1]) {
+                c.unplugLevels[p[1]].enabled = !(c.unplugLevels[p[1]].enabled ?? true)
+            } else if p[0] == 0, c.levels.indices.contains(p[1]) {
+                c.levels[p[1]].enabled = !(c.levels[p[1]].enabled ?? true)
+            }
+        }
     }
 
     private func label(_ title: String) -> NSMenuItem {
@@ -138,6 +212,8 @@ final class StatusController: NSObject, NSMenuDelegate {
     @objc private func unmute() { app.unmute() }
     @objc private func reload() { app.reloadConfig() }
     @objc private func quit() { app.quit() }
+    @objc private func stop() { app.stopMonitoring() }
+    @objc private func start() { app.startMonitoring() }
 
     private func previewItem(_ level: AlertLevel, _ direction: Direction) -> NSMenuItem {
         let title = level.title.replacingOccurrences(of: "{percent}", with: String(level.percent))
